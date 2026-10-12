@@ -1,0 +1,75 @@
+name: Upload staged APKs to Release
+
+on:
+  push:
+    paths:
+      - ".github/apk-staging.json"
+      - ".github/workflows/upload-staged-apks.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read staging manifest
+        id: manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          count="$(jq 'length' .github/apk-staging.json)"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "Staged APK count: $count"
+
+      - name: Download staged APKs
+        if: steps.manifest.outputs.count != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p apk-release
+          jq -c '.[]' .github/apk-staging.json | while read -r row; do
+            name="$(echo "$row" | jq -r '.name')"
+            url="$(echo "$row" | jq -r '.url')"
+            expected="$(echo "$row" | jq -r '.sha256 // empty')"
+            echo "Downloading: $name"
+            curl -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 "$url" -o "apk-release/$name"
+            test -s "apk-release/$name"
+            unzip -t "apk-release/$name" >/dev/null
+            if [ -n "$expected" ]; then
+              actual="$(sha256sum "apk-release/$name" | awk '{print $1}')"
+              if [ "$actual" != "$expected" ]; then
+                echo "SHA-256 mismatch for $name"
+                echo "Expected: $expected"
+                echo "Actual:   $actual"
+                exit 1
+              fi
+            fi
+            ls -lh "apk-release/$name"
+          done
+
+      - name: Create release if needed
+        if: steps.manifest.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view apk-files --repo ${{ github.repository }} >/dev/null 2>&1 ||             gh release create apk-files --repo ${{ github.repository }} --title "APK Downloads" --notes "APK files for GConnect."
+
+      - name: Upload APKs to release
+        if: steps.manifest.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(apk-release/*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No files to upload"
+            exit 0
+          fi
+          gh release upload apk-files --repo ${{ github.repository }} "${files[@]}" --clobber
