@@ -29,7 +29,8 @@ jobs:
           git clone --depth 1 --branch "${{ inputs.zrok_tag || 'v1.1.13' }}" \
             https://github.com/openziti/zrok.git zrok-src
           mkdir -p zrok-src/ui/dist zrok-src/agent/agentUi/dist
-          touch zrok-src/ui/dist/.keep zrok-src/agent/agentUi/dist/.keep
+          echo "ok" > zrok-src/ui/dist/index.html
+          echo "ok" > zrok-src/agent/agentUi/dist/index.html
 
       - name: Build Android API 28 binaries (arm64 + amd64)
         run: |
