@@ -1,0 +1,83 @@
+name: Build Zrok for Android (arm64 + amd64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      zrok_tag:
+        description: OpenZiti zrok release tag
+        type: string
+        default: v1.1.13
+      release_tag:
+        description: Target GitHub release tag on appapk
+        type: string
+        default: tools-zrok-v1
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Go 1.24
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.7"
+
+      - name: Clone openziti/zrok
+        run: |
+          git clone --depth 1 --branch "${{ inputs.zrok_tag || 'v1.1.13' }}" \
+            https://github.com/openziti/zrok.git zrok-src
+          mkdir -p zrok-src/ui/dist zrok-src/agent/agentUi/dist
+          touch zrok-src/ui/dist/.keep zrok-src/agent/agentUi/dist/.keep
+
+      - name: Build Android API 28 binaries (arm64 + amd64)
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [[ -z "$NDK" ]]; then
+            NDK="$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "Using NDK toolchain: $TOOLCHAIN"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+
+          cd zrok-src
+          TAG="${{ inputs.zrok_tag || 'v1.1.13' }}"
+          HASH="$(git rev-parse --short HEAD)"
+          LDFLAGS="-s -w -X github.com/openziti/zrok/build.Version=${TAG} -X github.com/openziti/zrok/build.Hash=${HASH}"
+
+          echo "Building zrok-android-arm64..."
+          CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
+            CC="$TOOLCHAIN/aarch64-linux-android28-clang" \
+            CXX="$TOOLCHAIN/aarch64-linux-android28-clang++" \
+            go build -trimpath -ldflags="$LDFLAGS" \
+            -o "$GITHUB_WORKSPACE/out/zrok-android-arm64" ./cmd/zrok
+
+          echo "Building zrok-android-amd64..."
+          CGO_ENABLED=1 GOOS=android GOARCH=amd64 \
+            CC="$TOOLCHAIN/x86_64-linux-android28-clang" \
+            CXX="$TOOLCHAIN/x86_64-linux-android28-clang++" \
+            go build -trimpath -ldflags="$LDFLAGS" \
+            -o "$GITHUB_WORKSPACE/out/zrok-android-amd64" ./cmd/zrok
+
+          ls -lh "$GITHUB_WORKSPACE/out"
+          file "$GITHUB_WORKSPACE/out/zrok-android-arm64" "$GITHUB_WORKSPACE/out/zrok-android-amd64"
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REL="${{ inputs.release_tag || 'tools-zrok-v1' }}"
+          if gh release view "$REL" >/dev/null 2>&1; then
+            gh release upload "$REL" \
+              "$GITHUB_WORKSPACE/out/zrok-android-arm64" \
+              "$GITHUB_WORKSPACE/out/zrok-android-amd64" --clobber
+          else
+            gh release create "$REL" \
+              "$GITHUB_WORKSPACE/out/zrok-android-arm64" \
+              "$GITHUB_WORKSPACE/out/zrok-android-amd64" \
+              --title "Zrok Android Binaries (${{ inputs.zrok_tag || 'v1.1.13' }})" \
+              --notes "Android API 28 (Bionic) native builds of openziti/zrok for arm64-v8a (Geely EX2) and x86_64 (Emulator)."
+          fi
