@@ -71,12 +71,13 @@ jobs:
         run: |
           set -euo pipefail
           REL="${{ inputs.release_tag || 'tools-zrok-v1' }}"
-          if gh release view "$REL" >/dev/null 2>&1; then
-            gh release upload "$REL" \
+          REPO="${{ github.repository }}"
+          if gh release view "$REL" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$REL" -R "$REPO" \
               "$GITHUB_WORKSPACE/out/zrok-android-arm64" \
               "$GITHUB_WORKSPACE/out/zrok-android-amd64" --clobber
           else
-            gh release create "$REL" \
+            gh release create "$REL" -R "$REPO" \
               "$GITHUB_WORKSPACE/out/zrok-android-arm64" \
               "$GITHUB_WORKSPACE/out/zrok-android-amd64" \
               --title "Zrok Android Binaries (${{ inputs.zrok_tag || 'v1.1.13' }})" \
